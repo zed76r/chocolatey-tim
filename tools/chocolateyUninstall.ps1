@@ -1,25 +1,25 @@
-$packageName = 'tim'
+$ErrorActionPreference = 'Stop'
 
-$extractionPath = (${env:ProgramFiles(x86)}, ${env:ProgramFiles} -ne $null)[0]
+$toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$programFiles = (${env:ProgramFiles(x86)}, ${env:ProgramFiles} -ne $null)[0]
+$installDir = Join-Path $programFiles 'Tencent\TIM'
+$uninstaller = Join-Path $installDir 'TIMUninst.exe'
 
-$installDir = Join-Path $extractionPath 'Tencent\TIM'
-
-if (Test-Path ("${installDir}\TIMUninst.exe")) {
-	$uninstallExe = (gci "${installDir}\TIMUninst.exe").FullName | sort -Descending | Select -first 1
-
-	$params = @{
-		PackageName = $packageName;
-		FileType = "exe";
-		SilentArgs = "-s";
-		File = $uninstallExe;
-	}   
-
-	Uninstall-ChocolateyPackage @params
-
-	if (Test-Path ("${installDir}\TIMUninst.exe")) {		
-		$directoryInfo = Get-ChildItem $installDir | Measure-Object
-    	if ($directoryInfo.count -eq 1) {
-      		Remove-Item "${installDir}" -recurse -force -confirm:$false
-    	}
-	}
+if (-not (Test-Path -LiteralPath $uninstaller)) {
+	Write-Warning 'TIM is already uninstalled'
+	return
 }
+
+if (Get-Process TIM -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir\*" }) {
+	throw 'TIM is running. Close it, then uninstall again.'
+}
+
+# The uninstaller has no silent mode, so AutoHotkey answers its messages
+$autoHotkey = Join-Path $env:ChocolateyInstall 'lib\autohotkey.portable\tools\AutoHotkey.exe'
+if (-not (Test-Path -LiteralPath $autoHotkey)) { throw "AutoHotkey is not at $autoHotkey" }
+
+Write-Host 'Uninstalling TIM. This takes about a minute; leave its messages alone.'
+$process = Start-Process $autoHotkey ('/ErrorStdOut "{0}" "{1}"' -f "$toolsDir\uninstall.ahk", $uninstaller) -PassThru
+$null = $process.Handle
+$process.WaitForExit()
+if ($process.ExitCode -ne 0) { throw "TIM's uninstaller did not finish (AutoHotkey exit code $($process.ExitCode))" }
