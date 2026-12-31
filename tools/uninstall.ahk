@@ -1,6 +1,7 @@
 ﻿; Answers the messages of TIM's uninstaller, which has no silent mode.
 ; Argument: the uninstaller.
-; Exit codes: 0 uninstalled, 1 TIM is running, 2 the uninstaller did not finish in time, 3 it closed too early.
+; Exit codes: 0 uninstalled, 1 TIM is running, 2 the uninstaller did not finish in time, 3 it closed too early,
+; 4 another error, such as the uninstaller not starting.
 #Requires AutoHotkey v2.0
 #NoTrayIcon
 #SingleInstance Force
@@ -8,13 +9,23 @@
 ; Without a desktop, such as in a scheduled task or a service, Windows reports windows as hidden
 DetectHiddenWindows true
 
+; An error would otherwise show a message and wait for someone to close it. /ErrorStdOut only prevents that while loading.
+pid := 0
+OnError(Fail)
+Fail(*) {
+  if pid
+    ProcessClose pid
+  ExitApp 4
+}
+
 Run '"' A_Args[1] '"', , , &pid
 message := "ahk_class #32770 ahk_pid " pid
 finished := false
-giveUp := A_TickCount + 300000
+started := A_TickCount
 
 while ProcessExist(pid) {
-  if (A_TickCount > giveUp) {
+  ; The mask keeps the elapsed time right even if the tick count starts again from 0, as a 32-bit one does after 49.7 days
+  if (((A_TickCount - started) & 0xFFFFFFFF) > 300000) {
     ProcessClose pid
     ExitApp 2
   }
