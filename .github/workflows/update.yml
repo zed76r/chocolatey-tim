@@ -26,7 +26,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Test update logic
@@ -56,18 +56,37 @@ jobs:
           $pkg = $env:TIM_PACKAGE_DIR
           $version = $env:TIM_PACKAGE_VERSION
           $dir = Join-Path ${env:ProgramFiles(x86)} 'Tencent\TIM'
-          $exe = Join-Path $dir 'TIM.exe'
-          if (Test-Path -LiteralPath $exe) { throw 'TIM already installed on test runner' }
+          function Get-TimExecutables {
+            if (Test-Path -LiteralPath $dir) {
+              Get-ChildItem -LiteralPath $dir -Filter TIM.exe -File -Recurse
+            }
+          }
+          if (@(Get-TimExecutables).Count -gt 0) { throw 'TIM already installed on test runner' }
 
           choco install tim --version "$version" --source "$pkg;https://community.chocolatey.org/api/v2/" --yes --no-progress --execution-timeout 600
-          if (-not (Test-Path -LiteralPath $exe)) { throw 'Native TIM executable not installed' }
-
-          $installedScript = Join-Path $env:ChocolateyInstall 'lib\tim\tools\chocolateyInstall.ps1'
-          if ((Get-FileHash $installedScript).Hash -ne (Get-FileHash 'tools/chocolateyInstall.ps1').Hash) {
-            throw 'Installed package script differs from the candidate'
+          $executables = @(Get-TimExecutables)
+          if ($executables.Count -eq 0) { throw 'Native TIM executable not installed' }
+          $executables | ForEach-Object { Write-Host "Installed TIM executable: $($_.FullName)" }
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'TIMUninst.exe'))) {
+            throw 'Native TIM uninstaller not installed'
           }
+
+          $installedTools = Join-Path $env:ChocolateyInstall 'lib\tim\tools'
+          Get-ChildItem -LiteralPath 'tools' -File | ForEach-Object {
+            $installed = Join-Path $installedTools $_.Name
+            if ((Get-FileHash $installed).Hash -ne (Get-FileHash $_.FullName).Hash) {
+              throw "Installed package file differs from the candidate: $($_.Name)"
+            }
+          }
+          # Close only TIM processes created by this isolated installation, if any.
+          Get-Process TIM -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -like "$dir\*" } |
+            Stop-Process -Force
           choco uninstall tim --yes --no-progress --execution-timeout 600
-          if (Test-Path -LiteralPath $exe) { throw 'Native TIM executable was not removed' }
+          if (@(Get-TimExecutables).Count -gt 0) { throw 'Native TIM executable was not removed' }
+          if (Test-Path -LiteralPath (Join-Path $dir 'TIMUninst.exe')) {
+            throw 'Native TIM uninstaller was not removed'
+          }
           if ((choco list --exact tim --limit-output) -match '^tim\|') {
             throw 'Chocolatey still lists TIM after uninstall'
           }
@@ -80,7 +99,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
       - name: Test update logic
         run: python -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Check official release and verify installer
