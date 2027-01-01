@@ -14,6 +14,6 @@ jobs:
         shell: powershell
         run: |
           choco pack
-          choco push -k $env:CHOCO_KEY
+          choco push --source https://push.chocolatey.org/ -k $env:CHOCO_KEY
         env:
           CHOCO_KEY: ${{ secrets.CHOCO_KEY }}

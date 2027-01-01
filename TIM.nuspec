@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd">
   <metadata>
     <id>tim</id>
-    <version>3.3.5.22018</version>
+    <version>3.5.1.22172</version>
     <title>TIM</title>
     <authors>Tencent</authors>
     <owners>zed anjia0532</owners>
@@ -16,6 +16,7 @@
     <copyright>Copyright © 1998-2021 Tencent. All Rights Reserved.</copyright>
     <tags>TIM tencent im QQ admin</tags>
     <dependencies>
+      <dependency id="autohotkey.portable" version="[2.0.19,3.0)" />
     </dependencies>
     <packageSourceUrl>https://github.com/ZeddG93/chocolatey-tim</packageSourceUrl>
   </metadata>
