@@ -61,7 +61,20 @@ jobs:
               Get-ChildItem -LiteralPath $dir -Filter TIM.exe -File -Recurse
             }
           }
-          if (@(Get-TimExecutables).Count -gt 0) { throw 'TIM already installed on test runner' }
+          function Get-TimUninstallEntries {
+            $keys = @(
+              'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+              'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            )
+            Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
+              Where-Object {
+                $_.DisplayName -eq 'TIM' -or $_.UninstallString -match 'TIMUninst\.exe'
+              }
+          }
+          if (@(Get-TimExecutables).Count -gt 0 -or @(Get-TimUninstallEntries).Count -gt 0) {
+            throw 'TIM already installed on test runner'
+          }
 
           choco install tim --version "$version" --source "$pkg;https://community.chocolatey.org/api/v2/" --yes --no-progress --execution-timeout 600
           $executables = @(Get-TimExecutables)
@@ -70,6 +83,10 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $dir 'TIMUninst.exe'))) {
             throw 'Native TIM uninstaller not installed'
           }
+
+          $entries = @(Get-TimUninstallEntries)
+          if ($entries.Count -eq 0) { throw 'Native TIM uninstall registration missing' }
+          $entries | ForEach-Object { Write-Host "TIM uninstall registration: $($_.DisplayName)" }
 
           $installedTools = Join-Path $env:ChocolateyInstall 'lib\tim\tools'
           Get-ChildItem -LiteralPath 'tools' -File | ForEach-Object {
@@ -84,8 +101,12 @@ jobs:
             Stop-Process -Force
           choco uninstall tim --yes --no-progress --execution-timeout 600
           if (@(Get-TimExecutables).Count -gt 0) { throw 'Native TIM executable was not removed' }
+          if (@(Get-TimUninstallEntries).Count -gt 0) {
+            throw 'Native TIM uninstall registration remains'
+          }
+          # Tencent's uninstaller can leave its own stub and other files behind.
           if (Test-Path -LiteralPath (Join-Path $dir 'TIMUninst.exe')) {
-            throw 'Native TIM uninstaller was not removed'
+            Write-Warning 'Tencent left its uninstaller stub; executable and registration were removed'
           }
           if ((choco list --exact tim --limit-output) -match '^tim\|') {
             throw 'Chocolatey still lists TIM after uninstall'
