@@ -142,7 +142,8 @@ jobs:
           if ($changed.Count -ne $expected.Count -or (Compare-Object ($changed | Sort-Object) ($expected | Sort-Object))) {
             throw 'Unexpected changed files; refusing to open a pull request'
           }
-          git diff --check
+          # The existing installer script uses CRLF; preserve it without false whitespace errors.
+          git -c core.whitespace=cr-at-eol diff --check
           [xml]$spec = Get-Content TIM.nuspec -Raw
           $version = [string]$spec.package.metadata.version
           if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
