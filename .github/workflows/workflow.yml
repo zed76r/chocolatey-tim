@@ -4,16 +4,29 @@ on:
   push:
     branches:
       - master
+    paths:
+      - 'TIM.nuspec'
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Pack, push
         shell: powershell
         run: |
-          choco pack
-          choco push --source https://push.chocolatey.org/ -k $env:CHOCO_KEY
+          $ErrorActionPreference = 'Stop'
+          [xml]$spec = Get-Content TIM.nuspec -Raw
+          $version = [string]$spec.package.metadata.version
+          choco pack TIM.nuspec
+          if ($LASTEXITCODE -ne 0) { throw 'Chocolatey pack failed' }
+          choco push "tim.$version.nupkg" --source https://push.chocolatey.org/ -k $env:CHOCO_KEY
+          if ($LASTEXITCODE -ne 0) { throw 'Chocolatey push failed' }
         env:
           CHOCO_KEY: ${{ secrets.CHOCO_KEY }}
