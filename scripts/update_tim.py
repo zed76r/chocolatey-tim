@@ -116,7 +116,7 @@ if ($signer -cne 'Tencent Technology (Shenzhen) Company Limited') {
 Write-Host "Verified Tencent Authenticode signature"
 """
     subprocess.run(
-        ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+        ["pwsh.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
         env=env, check=True, timeout=120
     )
 
