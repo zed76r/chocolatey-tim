@@ -1,0 +1,132 @@
+name: Update TIM
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'TIM.nuspec'
+      - 'tools/**'
+      - 'scripts/**'
+      - '.github/workflows/update.yml'
+      - '.github/workflows/workflow.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tim-update-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test update logic
+        run: python -B -m unittest discover -s scripts -p 'test_*.py'
+      - name: Verify official installer and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/update_tim.py --verify-package
+          $pkg = Join-Path $env:RUNNER_TEMP 'tim-package'
+          New-Item -ItemType Directory -Path $pkg | Out-Null
+          choco pack TIM.nuspec --outputdirectory "$pkg"
+          [xml]$spec = Get-Content TIM.nuspec -Raw
+          $version = [string]$spec.package.metadata.version
+          $nupkg = Join-Path $pkg "tim.$version.nupkg"
+          if (-not (Test-Path -LiteralPath $nupkg)) {
+            throw "Expected package not found: $nupkg"
+          }
+          "TIM_PACKAGE_DIR=$pkg" >> $env:GITHUB_ENV
+          "TIM_PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Test install and uninstall without publishing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pkg = $env:TIM_PACKAGE_DIR
+          $version = $env:TIM_PACKAGE_VERSION
+          $dir = Join-Path ${env:ProgramFiles(x86)} 'Tencent\TIM'
+          $exe = Join-Path $dir 'TIM.exe'
+          if (Test-Path -LiteralPath $exe) { throw 'TIM already installed on test runner' }
+
+          choco install tim --version "$version" --source "$pkg;https://community.chocolatey.org/api/v2/" --yes --no-progress --execution-timeout 600
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'Native TIM executable not installed' }
+
+          $installedScript = Join-Path $env:ChocolateyInstall 'lib\tim\tools\chocolateyInstall.ps1'
+          if ((Get-FileHash $installedScript).Hash -ne (Get-FileHash 'tools/chocolateyInstall.ps1').Hash) {
+            throw 'Installed package script differs from the candidate'
+          }
+          choco uninstall tim --yes --no-progress --execution-timeout 600
+          if (Test-Path -LiteralPath $exe) { throw 'Native TIM executable was not removed' }
+          if ((choco list --exact tim --limit-output) -match '^tim\|') {
+            throw 'Chocolatey still lists TIM after uninstall'
+          }
+
+  update:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test update logic
+        run: python -B -m unittest discover -s scripts -p 'test_*.py'
+      - name: Check official release and verify installer
+        shell: pwsh
+        run: python scripts/update_tim.py
+      - name: Pack and open update pull request
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $changed = @(git diff --name-only)
+          if ($changed.Count -eq 0) {
+            Write-Host 'No package update'
+            exit 0
+          }
+          $expected = @('TIM.nuspec', 'tools/chocolateyInstall.ps1')
+          if ($changed.Count -ne $expected.Count -or (Compare-Object ($changed | Sort-Object) ($expected | Sort-Object))) {
+            throw 'Unexpected changed files; refusing to open a pull request'
+          }
+          git diff --check
+          [xml]$spec = Get-Content TIM.nuspec -Raw
+          $version = [string]$spec.package.metadata.version
+          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+            throw 'Unexpected package version'
+          }
+          $branch = "automation/tim-$version"
+          $existing = gh pr list --base master --head "$branch" --state open --json number --jq 'length'
+          if ([int]$existing -gt 0) {
+            Write-Host "Update PR already exists for $version"
+            exit 0
+          }
+          if (git ls-remote --heads origin "refs/heads/$branch") {
+            throw "Update branch $branch already exists without an open PR; review manually"
+          }
+          $pkg = Join-Path $env:RUNNER_TEMP 'tim-package'
+          New-Item -ItemType Directory -Path $pkg | Out-Null
+          choco pack TIM.nuspec --outputdirectory "$pkg"
+          if (-not (Test-Path -LiteralPath (Join-Path $pkg "tim.$version.nupkg"))) {
+            throw 'Expected Chocolatey package was not created'
+          }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add TIM.nuspec tools/chocolateyInstall.ps1
+          git commit -m "Update TIM to $version"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base master --head "$branch" --title "Update TIM to $version" --body "Tencent official Windows installer URL, valid Tencent Authenticode signature and SHA-256 verified. Package packed without publishing. Review the Windows install/uninstall check before merging. Merging triggers Chocolatey publication."
